@@ -1,33 +1,9 @@
 import http from 'node:http';
-import { randomBytes, randomInt, scryptSync, timingSafeEqual } from 'node:crypto';
-import { readFileSync, writeFileSync, renameSync } from 'node:fs';
+import { randomBytes, randomInt } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { missions, prompts } from './content.js';
 const rooms = new Map();
-const accountFile=process.env.ACCOUNTS_FILE;
-const accounts=new Map();
-if(accountFile){try{for(const a of JSON.parse(readFileSync(accountFile,'utf8')))accounts.set(a.key,a);}catch(e){if(e.code!=='ENOENT')throw e;}}
-const authFailures=new Map();
-function accountAuth(b,req){
- const name=cleanName(b.name),key=name.normalize('NFKC').toLowerCase(),password=b.password;
- if(typeof password!=='string'||password.length<8||password.length>128)fail('Use a password of 8–128 characters.');
- const now=Date.now(),rateKey=(req.socket.remoteAddress||'unknown')+':'+key,rate=authFailures.get(rateKey);
- if(rate&&rate.until>now&&rate.count>=8)fail('Too many attempts. Try again in one minute.',429);
- const reject=(message,status)=>{const old=authFailures.get(rateKey);authFailures.set(rateKey,{count:old&&old.until>now?old.count+1:1,until:now+60000});fail(message,status);};
- const a=accounts.get(key);
- if(b.authMode==='signup'){
-  if(a)reject('Nickname already registered. Select Log in.',409);
-  const salt=randomBytes(16).toString('hex'),record={key,id:id(),name,salt,hash:scryptSync(password,salt,64).toString('hex')};
-  accounts.set(key,record);
-  try{if(accountFile){writeFileSync(accountFile+'.tmp',JSON.stringify([...accounts.values()]),{mode:0o600});renameSync(accountFile+'.tmp',accountFile);}}catch(e){accounts.delete(key);throw e;}
-  authFailures.delete(rateKey);return record;
- }
- if(b.authMode!=='login')fail('Choose Create account or Log in.');
- const actual=scryptSync(password,a?.salt||'invalid-account-salt',64),expected=a?Buffer.from(a.hash,'hex'):Buffer.alloc(64);
- if(!a||!timingSafeEqual(actual,expected))reject('Incorrect nickname or password.',401);
- authFailures.delete(rateKey);return a;
-}
 const games = {sabotage:3,wink:4,charades:4};
 const defaults = {missions:3,duration:30,difficulty:'mixed',style:'mixed',accusations:false,killers:1,detective:false,wrong:'eliminate',teams:2,seconds:60,rounds:3};
 const random = n=>randomInt(n);
@@ -37,7 +13,7 @@ const fail=(message,status=400)=>{throw Object.assign(new Error(message),{status
 const playerList=r=>[...r.players.values()];
 const cleanName=name=>{let n=String(name||'').trim();if(!n||n.length>24)fail('Enter a nickname between 1 and 24 characters.');return n;};
 const int=(v,min,max,fallback)=>Number.isInteger(Number(v))&&Number(v)>=min&&Number(v)<=max?Number(v):fallback;
-function addPlayer(r,account){const name=account.name;if(playerList(r).some(p=>p.name.toLowerCase()===name.toLowerCase()))fail('That nickname is already taken.');if(r.players.size>=20)fail('Room is full.');let p={id:id(),token:id(),name,accountId:account.id};r.players.set(p.id,p);return p;}
+function addPlayer(r,name){name=cleanName(name);if(playerList(r).some(p=>p.name.toLowerCase()===name.toLowerCase()))fail('That nickname is already taken.');if(r.players.size>=20)fail('Room is full.');let p={id:id(),token:id(),name};r.players.set(p.id,p);return p;}
 function settings(s={}){return {missions:int(s.missions,1,5,3),duration:[0,15,30,60].includes(Number(s.duration))?Number(s.duration):30,difficulty:['easy','medium','hard','mixed'].includes(s.difficulty)?s.difficulty:'mixed',style:['innocent','chaotic','mixed'].includes(s.style)?s.style:'mixed',accusations:s.accusations===true,killers:int(s.killers,1,3,1),detective:s.detective===true,wrong:s.wrong==='mute'?'mute':'eliminate',teams:int(s.teams,2,4,2),seconds:[30,60,90].includes(Number(s.seconds))?Number(s.seconds):60,rounds:int(s.rounds,1,10,3)};}
 function finish(r,reason){r.phase='results';r.result=reason;}
 function winkCheck(r){let living=playerList(r).filter(p=>r.state.alive[p.id]);let k=living.filter(p=>r.state.roles[p.id]==='Grinch').length;if(!k)finish(r,'The elves win! All Grinches have been caught.');else if(k>=living.length-k)finish(r,'The Grinch team wins!');}
@@ -128,9 +104,9 @@ function spinWheel(r,p,requestId){
 const root=fileURLToPath(new URL('./public/',import.meta.url));
 export const server=http.createServer(async(req,res)=>{try{let u=new URL(req.url,'http://localhost');if(u.pathname.startsWith('/api/')){
  let b=req.method==='POST'?await body(req):{};
- if(u.pathname==='/api/create'&&req.method==='POST'){if(!games[b.game])fail('Choose a game.');let code;do{code=randomBytes(4).toString('hex').slice(0,6).toUpperCase();}while(rooms.has(code));let r={code,game:b.game,phase:'lobby',settings:{...defaults},players:new Map(),last:Date.now()};let p=addPlayer(r,accountAuth(b,req));r.host=p.id;rooms.set(code,r);return reply(res,200,{code,token:p.token,state:view(r,p)});}
+ if(u.pathname==='/api/create'&&req.method==='POST'){if(!games[b.game])fail('Choose a game.');let code;do{code=randomBytes(4).toString('hex').slice(0,6).toUpperCase();}while(rooms.has(code));let r={code,game:b.game,phase:'lobby',settings:{...defaults},players:new Map(),last:Date.now()};let p=addPlayer(r,b.name);r.host=p.id;rooms.set(code,r);return reply(res,200,{code,token:p.token,state:view(r,p)});}
  let code=String(b.code||u.searchParams.get('code')||'').trim().toUpperCase();let r=rooms.get(code);if(!r)fail('Room not found or expired.',404);r.last=Date.now();
- if(u.pathname==='/api/join'&&req.method==='POST'){const a=accountAuth(b,req);let p=playerList(r).find(x=>x.accountId===a.id);if(!p){if(r.phase!=='lobby')fail('Game has started. Wait for the next lobby.');p=addPlayer(r,a);}return reply(res,200,{code,token:p.token,state:view(r,p)});}
+ if(u.pathname==='/api/join'&&req.method==='POST'){if(r.phase!=='lobby')fail('Game has started. Wait for the next lobby.');let p=addPlayer(r,b.name);return reply(res,200,{code,token:p.token,state:view(r,p)});}
  let token=(req.headers.authorization||'').replace(/^Bearer /,'');let p=playerList(r).find(x=>x.token===token);if(!p)fail('Your player session is no longer valid.',401);
  if(u.pathname==='/api/wheel'&&req.method==='GET')return reply(res,200,wheelStatus(r,p));
  if(u.pathname==='/api/wheel'&&req.method==='POST')return reply(res,200,b.powerAction?usePower(r,p,b):spinWheel(r,p,b.requestId));
@@ -139,5 +115,5 @@ export const server=http.createServer(async(req,res)=>{try{let u=new URL(req.url
  fail('Not found.',404);
  }let files={'/':'index.html','/index.html':'index.html','/app.js':'app.js','/style.css':'style.css'};let file=files[u.pathname];if(!file){res.writeHead(404);return res.end('Not found');}let data=await readFile(root+file);res.writeHead(200,{'Content-Type':file.endsWith('.js')?'text/javascript; charset=utf-8':file.endsWith('.css')?'text/css; charset=utf-8':'text/html; charset=utf-8','X-Content-Type-Options':'nosniff','Cache-Control':'no-cache'});res.end(data);
  }catch(e){reply(res,e.status||500,{error:e.status?e.message:'Server error.'});if(!e.status)console.error(e);}});
-const cleanup=setInterval(()=>{for(const [key,v] of authFailures)if(v.until<=Date.now())authFailures.delete(key);for(let [code,r] of rooms){tick(r);if(Date.now()-r.last>12*60*60*1000)rooms.delete(code);}},1000);cleanup.unref();
+const cleanup=setInterval(()=>{for(let [code,r] of rooms){tick(r);if(Date.now()-r.last>12*60*60*1000)rooms.delete(code);}},1000);cleanup.unref();
 if(process.argv[1]&&fileURLToPath(import.meta.url)===process.argv[1])server.listen(Number(process.env.PORT)||3000,'0.0.0.0',()=>console.log(`Christmas Party Games running on http://localhost:${process.env.PORT||3000}`));
