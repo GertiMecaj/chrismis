@@ -59,6 +59,27 @@ function action(r,p,a,b){tick(r);let s=r.state,c=r.settings;
  fail('Action not available.');}
 const reply=(res,status,obj)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(obj));};
 async function body(req){let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>16000)fail('Request too large.',413);}try{return JSON.parse(raw||'{}');}catch{fail('Invalid JSON.');}}
+export const wheelChance=count=>Math.min(1,.05*Math.pow(1.06,count));
+export function wheelRoll(count,modeDraw,outcomeDraw){
+ const chance=wheelChance(count),sudden=modeDraw<chance;
+ const weights=sudden?[5,5,5,85]:[25,25,40,10];
+ const names=['Malibu','Baileys','Vodka','Raki'];
+ let cumulative=0,index=0;
+ for(;index<3;index++){cumulative+=weights[index]/100;if(outcomeDraw<cumulative)break;}
+ return {name:names[index],sudden,chanceUsed:chance,count:count+1,nextChance:wheelChance(count+1)};
+}
+function wheelStatus(r,p){const w=p.wheel||{count:0,last:null};return {player:p.name,count:w.count,nextChance:wheelChance(w.count),last:w.last,players:playerList(r).map(x=>({name:x.name,count:x.wheel?.count||0}))};}
+function spinWheel(r,p,requestId){
+ if(typeof requestId!=='string'||!/^[a-zA-Z0-9-]{8,80}$/.test(requestId))fail('Invalid spin request.');
+ const w=p.wheel||(p.wheel={count:0,last:null,requests:new Map()});
+ if(w.requests.has(requestId))return {outcome:w.requests.get(requestId),...wheelStatus(r,p)};
+ if(w.last&&Date.now()-w.last.at<3500)fail('Let the current spin finish before spinning again.',429);
+ const draw=()=>randomInt(4294967296)/4294967296;
+ const outcome={...wheelRoll(w.count,draw(),draw()),at:Date.now()};
+ w.count=outcome.count;w.last=outcome;w.requests.set(requestId,outcome);
+ if(w.requests.size>128)w.requests.delete(w.requests.keys().next().value);
+ return {outcome,...wheelStatus(r,p)};
+}
 const root=fileURLToPath(new URL('./public/',import.meta.url));
 export const server=http.createServer(async(req,res)=>{try{let u=new URL(req.url,'http://localhost');if(u.pathname.startsWith('/api/')){
  let b=req.method==='POST'?await body(req):{};
@@ -66,6 +87,8 @@ export const server=http.createServer(async(req,res)=>{try{let u=new URL(req.url
  let code=String(b.code||u.searchParams.get('code')||'').trim().toUpperCase();let r=rooms.get(code);if(!r)fail('Room not found or expired.',404);r.last=Date.now();
  if(u.pathname==='/api/join'&&req.method==='POST'){if(r.phase!=='lobby')fail('Game has started. Wait for the next lobby.');let p=addPlayer(r,b.name);return reply(res,200,{code,token:p.token,state:view(r,p)});}
  let token=(req.headers.authorization||'').replace(/^Bearer /,'');let p=playerList(r).find(x=>x.token===token);if(!p)fail('Your player session is no longer valid.',401);
+ if(u.pathname==='/api/wheel'&&req.method==='GET')return reply(res,200,wheelStatus(r,p));
+ if(u.pathname==='/api/wheel'&&req.method==='POST')return reply(res,200,spinWheel(r,p,b.requestId));
  if(u.pathname==='/api/state'&&req.method==='GET')return reply(res,200,view(r,p));
  if(u.pathname==='/api/action'&&req.method==='POST'){action(r,p,b.action,b);return reply(res,200,view(r,p));}
  fail('Not found.',404);
