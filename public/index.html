@@ -37,6 +37,14 @@
 #drink-wheel-board ul{margin:8px 0 0;padding:0;list-style:none}
 #drink-wheel-board li{display:flex;justify-content:space-between;gap:10px;padding:4px 0;color:#fff3d9;border-bottom:1px solid #ffffff18}
 #drink-wheel-dialog [hidden]{display:none!important}
+#drink-wheel-powers{margin-top:16px;text-align:left;border-top:1px solid #d8b87a55;padding-top:14px;display:grid;gap:10px}
+#drink-wheel-powers h3{font:700 20px Georgia,serif;color:#f2d69c}
+#drink-wheel-powers .power-item{border:1px solid #65785e;padding:10px;border-radius:9px;display:grid;gap:8px}
+#drink-wheel-powers .power-item p{font-size:12px;color:#e3d5ae;margin:0}
+#drink-wheel-powers select{width:100%}
+#drink-wheel-powers button{width:100%;min-height:36px;padding:8px;font-size:12px}
+#drink-wheel-powers .token-row{display:grid;gap:6px;border-bottom:1px solid #ffffff18;padding-bottom:8px;font-size:12px}
+#drink-wheel-power-message{font-size:13px;color:#f2d69c;min-height:1em}
 </style>
 <button id="drink-wheel-launch" type="button" aria-label="Open drink wheel" aria-haspopup="dialog" title="Drink wheel"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#a52d3c" d="M24 24 9.15 9.15A21 21 0 0 1 38.85 9.15Z"/><path fill="#d9b77a" d="M24 24 38.85 9.15A21 21 0 0 1 38.85 38.85Z"/><path fill="#325b45" d="M24 24 38.85 38.85A21 21 0 0 1 9.15 38.85Z"/><path fill="#fff3d9" d="M24 24 9.15 38.85A21 21 0 0 1 9.15 9.15Z"/><circle cx="24" cy="24" r="21" fill="none" stroke="#806032" stroke-width="1.5"/><circle cx="24" cy="24" r="5" fill="#173127" stroke="#d8b87a" stroke-width="1.5"/><path d="M20 2h8l-4 9Z" fill="#173127"/></svg></button>
 <dialog id="drink-wheel-dialog" aria-labelledby="drink-wheel-title">
@@ -48,6 +56,11 @@
 <div id="drink-wheel-result" role="status" aria-live="polite">Ready to spin?</div>
 <button id="drink-wheel-spin" type="button">Spin the wheel</button>
 <p class="drink-wheel-note">Every spin counts once. Sudden death is only a special random result; drinking is always optional.</p>
+<section id="drink-wheel-powers" hidden><h3>Special powers</h3><div id="drink-wheel-power-message" role="status"></div>
+<div class="power-item"><strong>Choppolos Blessing · <span id="drink-wheel-blessing-count">0</span></strong><p>Give two optional shot invitations to two different players.</p><form id="drink-wheel-blessing-form" class="stack"><select name="first" aria-label="First recipient" required></select><select name="second" aria-label="Second recipient" required></select><button type="submit" class="secondary">Use Blessing</button></form></div>
+<div class="power-item"><strong>Mimidgets Glove · <span id="drink-wheel-glove-count">0</span></strong><p>Take another player's pending optional shot result for yourself.</p><form id="drink-wheel-glove-form" class="stack"><select name="token" aria-label="Result to steal" required></select><button type="submit" class="secondary">Use Glove</button></form></div>
+<div class="power-item"><strong>Your pending results</strong><div id="drink-wheel-pending"></div><p>Resolve or skip any result. Nobody is required to drink.</p></div>
+<button id="drink-wheel-refresh-powers" type="button" class="ghost">Refresh powers and pending results</button></section>
 <details id="drink-wheel-board" hidden><summary>Room spin counts</summary><ul id="drink-wheel-board-list"></ul></details>
 </dialog>
 <script>
@@ -57,7 +70,7 @@
  const chance=n=>Math.min(1,.05*Math.pow(1.06,n));
  const $=id=>document.getElementById('drink-wheel-'+id);
  const launch=$('launch'),dialog=$('dialog'),close=$('close'),spin=$('spin'),disc=$('disc'),result=$('result'),guest=$('guest'),guestLabel=$('guest-label'),board=$('board');
- let angle=0,spinning=false,loading=false,identity=null,status=null,requestId=null,openVersion=0;
+ let angle=0,spinning=false,loading=false,identity=null,status=null,requestId=null,openVersion=0,powerBusy=false;
  const rand=()=>crypto.getRandomValues(new Uint32Array(1))[0]/4294967296;
  const normalize=x=>String(x||'').trim().slice(0,24);
  function session(){try{const v=JSON.parse(localStorage.getItem('xmas-session')||'null');const invite=new URLSearchParams(location.search).get('room');return v?.code&&v?.token&&(!invite||invite.toUpperCase()===v.code)?v:null;}catch{return null;}}
@@ -66,7 +79,24 @@
  function guestStatus(){const player=normalize(guest.value);if(!player)return null;const w=localRead()[player.toLocaleLowerCase()]||{count:0,last:null};const count=Number.isSafeInteger(w.count)&&w.count>=0?w.count:0;return {player,count,nextChance:chance(count),last:w.last||null};}
  function localRoll(){const w=guestStatus();if(!w)throw Error('Enter your nickname first.');const sudden=rand()<w.nextChance,options=sudden?rare:normal;let x=rand()*100;const chosen=options.find(o=>(x-=o.weight)<0)||options[3];const outcome={name:chosen.name,sudden,chanceUsed:w.nextChance,count:w.count+1,nextChance:chance(w.count+1),at:Date.now()};const data=localRead();Object.defineProperty(data,w.player.toLocaleLowerCase(),{value:{count:outcome.count,last:outcome},enumerable:true,writable:true,configurable:true});localWrite(data);return {...w,count:outcome.count,nextChance:outcome.nextChance,last:outcome,outcome};}
  async function remote(id,body){const r=await fetch('/api/wheel?code='+encodeURIComponent(id.code),{method:body?'POST':'GET',headers:{'Content-Type':'application/json',Authorization:'Bearer '+id.token},body:body?JSON.stringify({code:id.code,...body}):undefined,cache:'no-store'});const data=await r.json();if(!r.ok)throw Error(data.error||'Wheel unavailable');return data;}
- function updateStats(w){status=w;$('player-name').textContent=w?.player||'Player';$('count').textContent=String(w?.count||0);$('chance').textContent=((w?.nextChance??.05)*100).toFixed(2)+'%';board.hidden=!w?.players;$('board-list').replaceChildren();for(const p of w?.players||[]){const li=document.createElement('li'),n=document.createElement('span'),v=document.createElement('strong');n.textContent=p.name;v.textContent=String(p.count);li.append(n,v);$('board-list').append(li);}spin.disabled=spinning||loading||!w;}
+ function updateStats(w){status=w;$('player-name').textContent=w?.player||'Player';$('count').textContent=String(w?.count||0);$('chance').textContent=((w?.nextChance??.05)*100).toFixed(2)+'%';board.hidden=!w?.players;$('board-list').replaceChildren();for(const p of w?.players||[]){const li=document.createElement('li'),n=document.createElement('span'),v=document.createElement('strong');n.textContent=p.name;v.textContent=String(p.count);li.append(n,v);$('board-list').append(li);}spin.disabled=spinning||loading||!w;renderPowers(w);}
+ function renderPowers(w){
+ const section=$('powers');section.hidden=!w?.powers;if(!w?.powers)return;
+ $('blessing-count').textContent=w.powers.blessing;$('glove-count').textContent=w.powers.glove;
+ const bf=$('blessing-form'),gf=$('glove-form'),others=w.players.filter(p=>p.id!==w.playerId),available=w.pending.filter(t=>t.owner!==w.playerId);
+ function fill(select,items,placeholder){const prev=select.value;select.replaceChildren(new Option(placeholder,''),...items.map(x=>new Option(x.name,x.id)));if(items.some(x=>x.id===prev))select.value=prev;}
+ fill(bf.elements.first,others,'First recipient');fill(bf.elements.second,others,'Second recipient');
+ fill(gf.elements.token,available.map(t=>({id:t.id,name:t.ownerName+' — '+t.name})),'Choose a pending result');
+ bf.querySelector('button').disabled=powerBusy||spinning||w.powers.blessing<1||others.length<2;
+ gf.querySelector('button').disabled=powerBusy||spinning||w.powers.glove<1||!available.length;
+ const list=$('pending');list.replaceChildren();const mine=w.pending.filter(t=>t.owner===w.playerId);
+ if(!mine.length)list.textContent='No pending results.';
+ for(const t of mine){const row=document.createElement('div');row.className='token-row';const label=document.createElement('span');label.textContent=t.name+' · '+t.from;const button=document.createElement('button');button.type='button';button.className='ghost';button.textContent='Resolve / skip';button.disabled=powerBusy||spinning;button.addEventListener('click',()=>powerAction({powerAction:'resolve',token:t.id}));row.append(label,button);list.append(row);}
+ }
+ async function powerAction(body){if(!identity||powerBusy||spinning)return;powerBusy=true;renderPowers(status);try{const w=await remote(identity,body);$('power-message').textContent=body.powerAction==='blessing'?'Blessing used.':body.powerAction==='glove'?'Glove used.':'Result cleared.';updateStats(w);}catch(e){$('power-message').textContent=e.message;}finally{powerBusy=false;renderPowers(status);}}
+ $('blessing-form').addEventListener('submit',e=>{e.preventDefault();const f=e.currentTarget;powerAction({powerAction:'blessing',targets:[f.elements.first.value,f.elements.second.value]});});
+ $('glove-form').addEventListener('submit',e=>{e.preventDefault();powerAction({powerAction:'glove',token:e.currentTarget.elements.token.value});});
+ $('refresh-powers').addEventListener('click',async()=>{if(!identity||spinning||powerBusy)return;try{updateStats(await remote(identity));}catch(e){$('power-message').textContent=e.message;}});
  function setWheel(sudden){const options=sudden?rare:normal,start=sudden?0:-45;dialog.classList.toggle('sudden',sudden);$('mode').textContent=sudden?'Sudden death wheel':'Normal wheel';let lower=0;const stops=[],labels=[];for(const o of options){const upper=lower+o.weight*3.6,center=start+(lower+upper)/2,rad=center*Math.PI/180,small=o.weight<=10,r=small?36:29;stops.push(o.color+' '+lower+'deg '+upper+'deg');const label=document.createElement('span');label.className='drink-wheel-label';label.textContent=o.name;label.style.setProperty('--x',(50+Math.sin(rad)*r)+'%');label.style.setProperty('--y',(50-Math.cos(rad)*r)+'%');label.style.setProperty('--ink',o.ink);if(small){let tilt=center-90;while(tilt>90)tilt-=180;while(tilt<-90)tilt+=180;label.style.setProperty('--tilt',tilt+'deg');label.style.setProperty('--font','clamp(9px,2.8vw,13px)');}labels.push(label);lower=upper;}const hub=document.createElement('span');hub.className='drink-wheel-hub';hub.textContent=sudden?'!':'✦';disc.replaceChildren(...labels,hub);disc.style.background='conic-gradient(from '+start+'deg,'+stops.join(',')+')';$('odds').replaceChildren(...options.map(o=>{const el=document.createElement('span');el.textContent=o.name+' '+o.weight+'%';return el;}));return {options,start};}
  function targetFor(name,options,start){let lower=0;for(const o of options){if(o.name===name){const center=start+lower+o.weight*1.8;return ((360-center-(rand()-.5)*o.weight*3.6*.65)%360+360)%360;}lower+=o.weight*3.6;}throw Error('Invalid spin result');}
  function showLast(w){if(!w?.last){setWheel(false);result.textContent='Ready to spin?';spin.textContent='Spin the wheel';return;}const v=setWheel(w.last.sudden);angle=targetFor(w.last.name,v.options,v.start);disc.style.transition='none';disc.style.transform='rotate('+angle+'deg)';result.textContent=w.player+' — '+w.last.name+(w.last.sudden?' · Sudden death!':'!');spin.textContent='Spin again';}
@@ -77,9 +107,9 @@
  dialog.addEventListener('close',()=>launch.focus());
  guest.addEventListener('input',()=>{if(spinning)return;const name=normalize(guest.value);try{localStorage.setItem('xmas-wheel-last-guest',name);}catch{}const w=guestStatus();updateStats(w);showLast(w);});
  spin.addEventListener('click',async()=>{
-  if(spinning||loading||!status)return;
+  if(spinning||loading||powerBusy||!status)return;
   spinning=true;spin.disabled=true;guest.disabled=true;result.textContent='Selecting wheel…';
-  const active=identity,player=status.player;
+  const active=identity,player=status.player;renderPowers(status);$('power-message').textContent='';
   try{
    if(active&&!requestId)requestId=crypto.getRandomValues(new Uint32Array(4)).join('-');
    const w=active?await remote(active,{requestId}):localRoll();requestId=null;
@@ -91,7 +121,7 @@
    const duration=matchMedia('(prefers-reduced-motion: reduce)').matches?0:3500;
    disc.style.transition='transform '+duration+'ms cubic-bezier(.12,.7,.13,1)';
    disc.style.transform='rotate('+angle+'deg)';
-   setTimeout(()=>{spinning=false;guest.disabled=false;updateStats(w);result.textContent=player+' — '+outcome.name+(outcome.sudden?' · Sudden death!':'!');spin.textContent='Spin again';},duration+50);
+   setTimeout(()=>{spinning=false;guest.disabled=false;updateStats(w);result.textContent=player+' — '+outcome.name+(outcome.sudden?' · Sudden death!':'!');spin.textContent='Spin again';if(outcome.power)$('power-message').textContent=outcome.power==='blessing'?'You found Choppolos Blessing!':'You found Mimidgets Glove!';},duration+50);
   }catch(e){spinning=false;guest.disabled=false;spin.disabled=false;result.textContent=e.message;}
  });
  setWheel(false);updateStats(null);

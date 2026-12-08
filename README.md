@@ -28,3 +28,9 @@ Rooms are stored in memory, reset on restart and expire after 12 hours of inacti
 ## Tests
 
 Run `npm test` for API tests covering all three games, role privacy, access control, scoring and room reuse. Browser behavior has not been verified by automation.
+
+## Accounts and special powers
+
+Create an account using a nickname and password (8–128 characters), or log in using the same nickname and password. Logging into an existing room restores your player identity, secret role, room spin count and powers. Passwords are salted and hashed with scrypt; plaintext passwords are not stored. Accounts are in memory by default; optionally set ACCOUNTS_FILE to a writable path on persistent storage. Free Render does not provide persistent local storage, so both accounts and rooms reset on restart unless durable storage is separately configured. Use HTTPS for public deployment, and a unique password for this game.
+
+Room spins independently award Choppolos Blessing (5%) or Mimidgets Glove (5%), with no bonus on the remaining 90%. The original normal and sudden-death wheel odds are unchanged. Blessing gives optional shot invitations to two different other players; Glove transfers one pending result to the holder. Pending results can be cleared or skipped by their owner. Powers and counts are room-scoped, not global. Guest wheels remain local and do not award multiplayer powers.
