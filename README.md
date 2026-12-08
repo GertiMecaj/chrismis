@@ -11,7 +11,7 @@ A mobile-first multiplayer Christmas party game website. No accounts, external s
 
 ## Play on everyone's phones
 
-Connect all phones and the server computer to the same Wi-Fi. Find the server's local IPv4 address (on Windows, run `ipconfig`), then open `http://YOUR-IP:3000` and share the room link. Allow Node.js through the private-network firewall if prompted. Keep the server running.
+Share the website link. Each of the nine invited guests selects their name and enters their private password. Gerti controls the shared lobby. No room codes or registration. Re-entering credentials recovers the same player.
 
 ## Games
 
@@ -29,8 +29,10 @@ Rooms are stored in memory, reset on restart and expire after 12 hours of inacti
 
 Run `npm test` for API tests covering all three games, role privacy, access control, scoring and room reuse. Browser behavior has not been verified by automation.
 
-## Player sessions and special powers
+## Private party accounts and special powers
 
-No accounts or passwords are required. Enter a nickname and, when joining, a room code. A private browser session token restores the player's room, roles, spin counts and powers on refresh. Nicknames cannot be reused to take over another player's session. Sessions and room progress reset when the server restarts; logging in from another device is not supported. Use HTTPS for public deployment.
+Fixed roster: Darla, Mela, Zeko, Gerti, Alex, Jora, Maria, Megi, Flonia. Passwords are randomly generated and only salted scrypt hashes are committed. The host is Gerti. Each player has a private game history, current role or mission, wheel count and power inventory. A new guest must join before a game starts; existing players can sign back in during a game.
 
-Room spins independently award Choppolos Blessing (5%) or Mimidgets Glove (5%), with no bonus on the remaining 90%. The original normal and sudden-death wheel odds are unchanged. Blessing gives optional shot invitations to two different other players; Glove transfers one pending result to the holder. Pending results can be cleared or skipped by their owner. Powers and counts are room-scoped, not global. Guest wheels remain local and do not award multiplayer powers.
+State is saved atomically to `.party-state.json` (override with `PARTY_STATE_FILE`; use `:memory:` for tests). This includes private session tokens and game state; never commit this file. Render free ephemeral storage does not guarantee data survives restarts/redeploys. For durable persistence use a persistent disk or external database. Optional `PARTY_CREDENTIAL_HASHES` accepts a server-side JSON object mapping each name to `[salt, scryptHash]` to rotate credentials. Use HTTPS.
+
+Room spins independently award Choppolos Blessing (5%) or Mimidgets Glove (5%), with no bonus on the remaining 90%. The original normal and sudden-death wheel odds are unchanged. Blessing gives optional shot invitations to two different other players; Glove transfers one pending result to the holder. Pending results can be cleared or skipped by their owner. Powers and counts are room-scoped, not global. The wheel requires party sign-in.

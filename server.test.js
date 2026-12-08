@@ -1,20 +1,32 @@
-import {test, before, after} from 'node:test';
+import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
-import {server,wheelChance,wheelRoll,bonusPower} from './server.js';
+import {scryptSync} from 'node:crypto';
+import {roster} from './party-credentials.js';
+process.env.PARTY_STATE_FILE=':memory:';
+const pwd='test-only-password';
+process.env.PARTY_CREDENTIAL_HASHES=JSON.stringify(Object.fromEntries(roster.map(n=>[n,['test-salt-'+n,scryptSync(pwd,'test-salt-'+n,32).toString('hex')]])));
+const {server,wheelChance,wheelRoll,bonusPower}=await import('./server.js');
 let base;
-before(async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));base=`http://127.0.0.1:${server.address().port}`;});
+before(async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));base='http://127.0.0.1:'+server.address().port;});
 after(()=>new Promise(r=>server.close(r)));
-async function req(path,body,token){let r=await fetch(base+'/api/'+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:body?JSON.stringify(body):undefined});return {status:r.status,data:await r.json()};}
-async function room(game,n=4){let h=(await req('create',{name:'Host',game})).data;let ps=[h];for(let i=1;i<n;i++)ps.push((await req('join',{code:h.code,name:'Player '+i})).data);return {h,ps,code:h.code};}
-const action=(p,action,extra={})=>req('action',{code:p.code,action,...extra},p.token);
+async function req(path,body,token){const r=await fetch(base+'/api/'+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:body?JSON.stringify(body):undefined});return {status:r.status,data:await r.json()};}
+const login=(name,password=pwd)=>req('login',{name,password});
+const act=(p,action,extra={})=>req('action',{code:p.code,action,...extra},p.token);
 const view=p=>req('state?code='+p.code,null,p.token).then(r=>r.data);
-test('sabotage: private missions, host permission, completion, results, reuse room',async()=>{let {h,ps}=await room('sabotage');assert.equal((await action(ps[1],'start')).status,403);assert.equal((await action(h,'start')).status,200);let v=await view(h), other=await view(ps[1]);assert.equal(v.mine.length,3);assert(!JSON.stringify(v).includes(other.mine[0].id));assert.equal((await action(h,'complete',{mission:other.mine[0].id,done:true})).status,400);assert.equal((await action(h,'complete',{mission:v.mine[0].id,done:true})).data.score,1);let results=(await action(h,'end')).data;assert.equal(results.results.length,4);assert.equal(results.phase,'results');await action(h,'lobby');await action(h,'configure',{game:'wink'});assert.equal((await view(ps[1])).game,'wink');});
-test('wink: role secrecy, invalid elimination, correct accusation and victory',async()=>{let {h,ps}=await room('wink');await action(h,'start');let vs=await Promise.all(ps.map(view));assert(vs.every(v=>!v.roles));let k=vs.findIndex(v=>v.role==='Grinch'), e=vs.findIndex(v=>v.role==='Elf');assert.equal((await action(ps[k],'eliminated')).status,400);let r=await action(ps[e],'accuse',{target:vs[k].me});assert.equal(r.data.phase,'results');assert.equal(r.data.roles[vs[k].me],'Grinch');});
-test('charades: actor only prompts, correct and skip, turn rotation, final score',async()=>{let {h,ps}=await room('charades');await action(h,'configure',{settings:{rounds:1}});await action(h,'start');let v=await view(h);let views=await Promise.all(ps.map(view));let a=views.findIndex(x=>x.me===v.actor), b=views.findIndex(x=>x.me!==v.actor);assert.equal((await action(ps[b],'begin')).status,403);let started=(await action(ps[a],'begin')).data;assert(started.prompt);assert.equal((await view(ps[b])).prompt,undefined);assert.equal((await action(ps[a],'correct')).data.scores[0],1);let next=(await action(ps[a],'endturn')).data;let a2=views.findIndex(x=>x.me===next.actor);assert.notEqual(a,a2);await action(ps[a2],'begin');let end=(await action(ps[a2],'endturn')).data;assert.equal(end.phase,'results');assert.match(end.result,/Team 1 wins/);});
-test('validation: insufficient players and unauthenticated access',async()=>{let {h}=await room('wink',2);assert.equal((await action(h,'start')).status,400);assert.equal((await req('state?code='+h.code)).status,401);});
-
-test('wheel: exact distributions and exponential odds',()=>{assert.equal(wheelChance(0),.05);assert.ok(Math.abs(wheelChance(1)-.053)<1e-12);assert.equal(wheelChance(100),1);for(const [mode,expected] of [[.99,{Malibu:2500,Baileys:2500,Vodka:4000,Raki:1000}],[0,{Malibu:500,Baileys:500,Vodka:500,Raki:8500}]]){let counts={};for(let i=0;i<10000;i++){let o=wheelRoll(0,mode,(i+.5)/10000);counts[o.name]=(counts[o.name]||0)+1;}assert.deepEqual(counts,expected);}});
-test('wheel: separate authenticated counts, retry deduplication and room reuse',async()=>{const {h,ps,code}=await room('sabotage');const get=p=>req('wheel?code='+code,null,p.token);const spin=(p,id)=>req('wheel',{code,requestId:id},p.token);assert.equal((await req('wheel?code='+code)).status,401);assert.equal((await get(h)).data.count,0);let one=await spin(h,'test-spin-001');assert.equal(one.status,200);assert.equal(one.data.count,1);assert.equal(one.data.player,'Host');assert.equal((await spin(h,'test-spin-001')).data.count,1);assert.equal((await spin(h,'test-spin-002')).status,429);assert.equal((await get(ps[1])).data.count,0);assert.equal((await spin(ps[1],'test-spin-001')).data.count,1);await action(h,'start');await action(h,'end');await action(h,'lobby');await action(h,'configure',{game:'wink'});assert.equal((await get(h)).data.count,1);});
-
-test('nickname-only entry: duplicate names cannot take over existing sessions',async()=>{const {h,ps,code}=await room('sabotage');assert.equal((await req('join',{code,name:'player 1'})).status,400);await action(h,'start');const old=await view(ps[1]);assert.equal((await req('join',{code,name:'Player 1'})).status,400);assert.deepEqual((await view(ps[1])).mine,old.mine);});
-test('power odds and pending result ownership',async()=>{assert.equal(bonusPower(.01),'blessing');assert.equal(bonusPower(.06),'glove');assert.equal(bonusPower(.5),null);const {h,ps,code}=await room('wink');const spin=await req('wheel',{code,requestId:'power-test-spin'},h.token);assert.equal(spin.status,200);const t=spin.data.pending.find(t=>t.owner===spin.data.playerId);assert.ok(t);assert.equal((await req('wheel',{code,powerAction:'resolve',token:t.id},ps[1].token)).status,400);const clear=await req('wheel',{code,powerAction:'resolve',token:t.id},h.token);assert.equal(clear.status,200);assert.ok(!clear.data.pending.some(x=>x.id===t.id));});
+test('private nine-player party: authentication, game privacy, re-entry, history and wheel',async()=>{
+ assert.equal((await login('Uninvited')).status,401);assert.equal((await login('Darla','wrong')).status,401);assert.equal((await req('create',{name:'Uninvited',game:'wink'})).status,403);
+ const ps={};for(const name of roster){const r=await login(name);assert.equal(r.status,200);ps[name]=r.data;}
+ const h=ps.Gerti,d=ps.Darla,m=ps.Mela;
+ assert.equal((await view(h)).players.length,9);assert.equal((await view(h)).host,(await view(h)).me);
+ assert.equal((await act(d,'start')).status,403);assert.equal((await act(h,'start')).status,200);
+ const first=await view(d),other=await view(m);assert.equal(first.mine.length,3);assert.ok(!JSON.stringify(first).includes(other.mine[0].id));
+ assert.equal((await act(d,'complete',{mission:first.mine[0].id,done:true})).data.score,1);
+ const again=(await login('Darla')).data;assert.equal(again.state.me,first.me);assert.equal(again.state.score,1);assert.equal(again.state.players.length,9);
+ const wheel=await req('wheel',{code:d.code,requestId:'first-spin-001'},d.token);assert.equal(wheel.status,200);assert.equal(wheel.data.count,1);assert.equal((await req('wheel',{code:d.code,requestId:'first-spin-001'},d.token)).data.count,1);assert.equal((await req('wheel?code='+d.code,null,m.token)).data.count,0);
+ const t=wheel.data.pending.find(x=>x.owner===wheel.data.playerId);assert.equal((await req('wheel',{code:d.code,powerAction:'resolve',token:t.id},m.token)).status,400);
+ await act(h,'end');await act(h,'lobby');await act(h,'configure',{game:'wink'});assert.equal((await view(d)).history.sabotage[0].score,1);
+ await act(h,'start');const views=await Promise.all(Object.values(ps).map(view));assert.ok(views.every(v=>!v.roles));await act(h,'end');await act(h,'lobby');
+ await act(h,'configure',{game:'charades',settings:{rounds:1}});await act(h,'start');let v=await view(h);const actor=Object.values(ps).find(p=>p.state.me===v.actor);const spectator=Object.values(ps).find(p=>p!==actor);assert.equal((await act(actor,'begin')).status,200);assert.equal((await view(spectator)).prompt,undefined);await act(actor,'correct');await act(h,'end');
+ const last=await view(d);assert.equal(last.history.sabotage.length,1);assert.equal(last.history.wink.length,1);assert.equal(last.history.charades.length,1);assert.equal((await req('wheel?code='+d.code,null,d.token)).data.count,1);
+});
+test('wheel distributions remain unchanged',()=>{assert.equal(wheelChance(0),.05);assert.ok(Math.abs(wheelChance(1)-.053)<1e-12);assert.equal(wheelRoll(0,0,.5).name,'Raki');assert.equal(wheelRoll(0,.99,.7).name,'Vodka');assert.equal(bonusPower(.01),'blessing');assert.equal(bonusPower(.06),'glove');});

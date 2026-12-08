@@ -72,12 +72,8 @@
  const launch=$('launch'),dialog=$('dialog'),close=$('close'),spin=$('spin'),disc=$('disc'),result=$('result'),guest=$('guest'),guestLabel=$('guest-label'),board=$('board');
  let angle=0,spinning=false,loading=false,identity=null,status=null,requestId=null,openVersion=0,powerBusy=false;
  const rand=()=>crypto.getRandomValues(new Uint32Array(1))[0]/4294967296;
- const normalize=x=>String(x||'').trim().slice(0,24);
+
  function session(){try{const v=JSON.parse(localStorage.getItem('xmas-session')||'null');const invite=new URLSearchParams(location.search).get('room');return v?.code&&v?.token&&(!invite||invite.toUpperCase()===v.code)?v:null;}catch{return null;}}
- function localRead(){try{return JSON.parse(localStorage.getItem('xmas-wheel-guests-v1')||'{}')||{};}catch{return {};}}
- function localWrite(data){try{localStorage.setItem('xmas-wheel-guests-v1',JSON.stringify(data));}catch{throw Error('Cannot save spin counts on this browser. Join a room to play.');}}
- function guestStatus(){const player=normalize(guest.value);if(!player)return null;const w=localRead()[player.toLocaleLowerCase()]||{count:0,last:null};const count=Number.isSafeInteger(w.count)&&w.count>=0?w.count:0;return {player,count,nextChance:chance(count),last:w.last||null};}
- function localRoll(){const w=guestStatus();if(!w)throw Error('Enter your nickname first.');const sudden=rand()<w.nextChance,options=sudden?rare:normal;let x=rand()*100;const chosen=options.find(o=>(x-=o.weight)<0)||options[3];const outcome={name:chosen.name,sudden,chanceUsed:w.nextChance,count:w.count+1,nextChance:chance(w.count+1),at:Date.now()};const data=localRead();Object.defineProperty(data,w.player.toLocaleLowerCase(),{value:{count:outcome.count,last:outcome},enumerable:true,writable:true,configurable:true});localWrite(data);return {...w,count:outcome.count,nextChance:outcome.nextChance,last:outcome,outcome};}
  async function remote(id,body){const r=await fetch('/api/wheel?code='+encodeURIComponent(id.code),{method:body?'POST':'GET',headers:{'Content-Type':'application/json',Authorization:'Bearer '+id.token},body:body?JSON.stringify({code:id.code,...body}):undefined,cache:'no-store'});const data=await r.json();if(!r.ok)throw Error(data.error||'Wheel unavailable');return data;}
  function updateStats(w){status=w;$('player-name').textContent=w?.player||'Player';$('count').textContent=String(w?.count||0);$('chance').textContent=((w?.nextChance??.05)*100).toFixed(2)+'%';board.hidden=!w?.players;$('board-list').replaceChildren();for(const p of w?.players||[]){const li=document.createElement('li'),n=document.createElement('span'),v=document.createElement('strong');n.textContent=p.name;v.textContent=String(p.count);li.append(n,v);$('board-list').append(li);}spin.disabled=spinning||loading||!w;renderPowers(w);}
  function renderPowers(w){
@@ -100,19 +96,18 @@
  function setWheel(sudden){const options=sudden?rare:normal,start=sudden?0:-45;dialog.classList.toggle('sudden',sudden);$('mode').textContent=sudden?'Sudden death wheel':'Normal wheel';let lower=0;const stops=[],labels=[];for(const o of options){const upper=lower+o.weight*3.6,center=start+(lower+upper)/2,rad=center*Math.PI/180,small=o.weight<=10,r=small?36:29;stops.push(o.color+' '+lower+'deg '+upper+'deg');const label=document.createElement('span');label.className='drink-wheel-label';label.textContent=o.name;label.style.setProperty('--x',(50+Math.sin(rad)*r)+'%');label.style.setProperty('--y',(50-Math.cos(rad)*r)+'%');label.style.setProperty('--ink',o.ink);if(small){let tilt=center-90;while(tilt>90)tilt-=180;while(tilt<-90)tilt+=180;label.style.setProperty('--tilt',tilt+'deg');label.style.setProperty('--font','clamp(9px,2.8vw,13px)');}labels.push(label);lower=upper;}const hub=document.createElement('span');hub.className='drink-wheel-hub';hub.textContent=sudden?'!':'✦';disc.replaceChildren(...labels,hub);disc.style.background='conic-gradient(from '+start+'deg,'+stops.join(',')+')';$('odds').replaceChildren(...options.map(o=>{const el=document.createElement('span');el.textContent=o.name+' '+o.weight+'%';return el;}));return {options,start};}
  function targetFor(name,options,start){let lower=0;for(const o of options){if(o.name===name){const center=start+lower+o.weight*1.8;return ((360-center-(rand()-.5)*o.weight*3.6*.65)%360+360)%360;}lower+=o.weight*3.6;}throw Error('Invalid spin result');}
  function showLast(w){if(!w?.last){setWheel(false);result.textContent='Ready to spin?';spin.textContent='Spin the wheel';return;}const v=setWheel(w.last.sudden);angle=targetFor(w.last.name,v.options,v.start);disc.style.transition='none';disc.style.transform='rotate('+angle+'deg)';result.textContent=w.player+' — '+w.last.name+(w.last.sudden?' · Sudden death!':'!');spin.textContent='Spin again';}
- async function load(){const version=++openVersion;identity=session();guestLabel.hidden=!!identity;loading=true;updateStats(null);if(!identity){try{guest.value=localStorage.getItem('xmas-wheel-last-guest')||guest.value;}catch{}loading=false;const w=guestStatus();updateStats(w);showLast(w);return;}try{const w=await remote(identity);if(version!==openVersion)return;loading=false;updateStats(w);showLast(w);}catch(e){if(version!==openVersion)return;loading=false;updateStats(null);result.textContent=e.message;}}
+ async function load(){const version=++openVersion;identity=session();guestLabel.hidden=true;loading=true;updateStats(null);if(!identity){loading=false;updateStats(null);setWheel(false);result.textContent='Sign in to your party account to spin.';return;}try{const w=await remote(identity);if(version!==openVersion)return;loading=false;updateStats(w);showLast(w);}catch(e){if(version!==openVersion)return;loading=false;updateStats(null);result.textContent=e.message;}}
  launch.addEventListener('click',()=>{if(!dialog.open){dialog.showModal();if(!spinning)load();}});
  close.addEventListener('click',()=>dialog.close());
  dialog.addEventListener('click',e=>{if(e.target!==dialog)return;const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close();});
  dialog.addEventListener('close',()=>launch.focus());
- guest.addEventListener('input',()=>{if(spinning)return;const name=normalize(guest.value);try{localStorage.setItem('xmas-wheel-last-guest',name);}catch{}const w=guestStatus();updateStats(w);showLast(w);});
  spin.addEventListener('click',async()=>{
-  if(spinning||loading||powerBusy||!status)return;
+  if(spinning||loading||powerBusy||!status||!identity)return;
   spinning=true;spin.disabled=true;guest.disabled=true;result.textContent='Selecting wheel…';
   const active=identity,player=status.player;renderPowers(status);$('power-message').textContent='';
   try{
    if(active&&!requestId)requestId=crypto.getRandomValues(new Uint32Array(4)).join('-');
-   const w=active?await remote(active,{requestId}):localRoll();requestId=null;
+   const w=await remote(active,{requestId});requestId=null;
    const outcome=w.outcome;
    const v=setWheel(outcome.sudden);
    result.textContent=outcome.sudden?'Sudden death! Spinning…':'Spinning…';

@@ -5,3 +5,6 @@ node_modules/
 
 accounts.json
 accounts.json.tmp
+
+.party-state.json
+.party-state.json.tmp
