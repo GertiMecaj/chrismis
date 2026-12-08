@@ -1,1 +1,65 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#12291f"><title>Silent Night, Chaotic Night — Christmas Party Games</title><link rel="stylesheet" href="/style.css"></head><body><main id="app"></main><div id="toast" role="status" aria-live="polite"></div><script type="module" src="/app.js"></script></body></html>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#12291f"><title>Silent Night, Chaotic Night — Christmas Party Games</title><link rel="stylesheet" href="/style.css"></head><body><main id="app"></main><div id="toast" role="status" aria-live="polite"></div><script type="module" src="/app.js"></script><style>
+#drink-wheel-launch{position:fixed;right:max(16px,env(safe-area-inset-right));bottom:max(18px,env(safe-area-inset-bottom));z-index:30;width:58px;height:58px;min-height:58px;padding:6px;display:grid;place-items:center;background:#f6e6c5;border:2px solid #d8b87a;border-radius:50%;box-shadow:0 4px 18px #0007;color:#192f24}
+#drink-wheel-launch svg{width:42px;height:42px;display:block;transition:transform .25s ease}
+#drink-wheel-launch:hover svg{transform:rotate(25deg)}
+#drink-wheel-launch:focus-visible,#drink-wheel-close:focus-visible,#drink-wheel-spin:focus-visible{outline:3px solid #e0c28d;outline-offset:3px}
+#drink-wheel-dialog{box-sizing:border-box;width:min(420px,calc(100vw - 28px));max-height:calc(100dvh - 28px);overflow:auto;padding:22px 18px;border:1px solid #b99b62;border-radius:20px;background:#173127;color:#fff3d9;text-align:center;box-shadow:0 16px 70px #0008}
+#drink-wheel-dialog::backdrop{background:#091711bc;backdrop-filter:blur(4px)}
+.drink-wheel-head{display:flex;align-items:center;justify-content:space-between;gap:12px;text-align:left}
+.drink-wheel-head h2{font:700 27px/1.1 Georgia,serif;margin:0;color:#fff3d9}
+#drink-wheel-close{background:transparent;color:#fff3d9;border:1px solid #65785e;border-radius:50%;padding:0;width:36px;height:36px;min-height:36px;font:24px/1 system-ui;flex-shrink:0}
+.drink-wheel-stage{position:relative;width:min(100%,310px);margin:26px auto 15px;aspect-ratio:1}
+#drink-wheel-disc{width:100%;height:100%;border-radius:50%;border:5px solid #d8b87a;background:conic-gradient(from -45deg,#9e303b 0deg 90deg,#d9b77a 90deg 180deg,#325b45 180deg 270deg,#f7ecd2 270deg 360deg);box-shadow:0 7px 25px #0005;position:relative;overflow:hidden;transform:rotate(0deg);will-change:transform}
+.drink-wheel-label{position:absolute;width:36%;text-align:center;transform:translate(-50%,-50%);font:800 clamp(13px,4vw,21px)/1 system-ui,sans-serif}
+.drink-wheel-label:nth-child(1){left:50%;top:21%;color:#fff3d9}
+.drink-wheel-label:nth-child(2){left:79%;top:50%;color:#332519}
+.drink-wheel-label:nth-child(3){left:50%;top:79%;color:#fff3d9}
+.drink-wheel-label:nth-child(4){left:21%;top:50%;color:#273b2e}
+.drink-wheel-hub{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);border-radius:50%;width:15%;aspect-ratio:1;background:#173127;border:3px solid #d8b87a;color:#fff3d9;display:grid;place-items:center;font-size:22px}
+.drink-wheel-pointer{position:absolute;z-index:2;top:-11px;left:50%;transform:translateX(-50%);width:29px;height:35px;background:#fff3d9;clip-path:polygon(0 0,100% 0,50% 100%);filter:drop-shadow(0 2px 2px #000)}
+#drink-wheel-result{min-height:1.5em;margin:12px 0;color:#f2d69c;font:700 23px/1.3 Georgia,serif}
+#drink-wheel-spin{width:100%;background:#a52d3c;border:1px solid #c4515c;color:white;border-radius:9px;padding:14px;font:700 15px system-ui;cursor:pointer}
+#drink-wheel-spin:disabled{opacity:.55;cursor:default}
+#drink-wheel-dialog .drink-wheel-note{margin:10px 0 0;font:12px/1.4 system-ui;color:#b2c2ad}
+#app{padding-bottom:100px}
+</style>
+<button id="drink-wheel-launch" type="button" aria-label="Open drink wheel" aria-haspopup="dialog" title="Drink wheel"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#a52d3c" d="M24 24 9.15 9.15A21 21 0 0 1 38.85 9.15Z"/><path fill="#d9b77a" d="M24 24 38.85 9.15A21 21 0 0 1 38.85 38.85Z"/><path fill="#325b45" d="M24 24 38.85 38.85A21 21 0 0 1 9.15 38.85Z"/><path fill="#fff3d9" d="M24 24 9.15 38.85A21 21 0 0 1 9.15 9.15Z"/><circle cx="24" cy="24" r="21" fill="none" stroke="#806032" stroke-width="1.5"/><circle cx="24" cy="24" r="5" fill="#173127" stroke="#d8b87a" stroke-width="1.5"/><path d="M20 2h8l-4 9Z" fill="#173127"/></svg></button>
+<dialog id="drink-wheel-dialog" aria-labelledby="drink-wheel-title">
+<div class="drink-wheel-head"><h2 id="drink-wheel-title">The Shot Wheel</h2><button id="drink-wheel-close" type="button" aria-label="Close wheel">×</button></div>
+<div class="drink-wheel-stage" aria-hidden="true"><div class="drink-wheel-pointer"></div><div id="drink-wheel-disc"><span class="drink-wheel-label">Malibu</span><span class="drink-wheel-label">Baileys</span><span class="drink-wheel-label">Vodka</span><span class="drink-wheel-label">Raki</span><span class="drink-wheel-hub">✦</span></div></div>
+<div id="drink-wheel-result" role="status" aria-live="polite">Ready to spin?</div>
+<button id="drink-wheel-spin" type="button">Spin the wheel</button>
+<p class="drink-wheel-note">Just for fun. Drinking is optional.</p>
+</dialog>
+<script>
+(()=> {
+ const options=['Malibu','Baileys','Vodka','Raki'];
+ const launch=document.getElementById('drink-wheel-launch');
+ const dialog=document.getElementById('drink-wheel-dialog');
+ const close=document.getElementById('drink-wheel-close');
+ const spin=document.getElementById('drink-wheel-spin');
+ const disc=document.getElementById('drink-wheel-disc');
+ const result=document.getElementById('drink-wheel-result');
+ let angle=0, spinning=false;
+ launch.addEventListener('click',()=>{if(!dialog.open)dialog.showModal()});
+ close.addEventListener('click',()=>dialog.close());
+ dialog.addEventListener('click',e=>{if(e.target!==dialog)return;const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close()});
+ dialog.addEventListener('close',()=>launch.focus());
+ spin.addEventListener('click',()=>{
+  if(spinning)return;
+  spinning=true;spin.disabled=true;result.textContent='Spinning…';
+  const random=crypto.getRandomValues(new Uint32Array(2));
+  const index=random[0]%4;
+  const jitter=(random[1]/4294967296-.5)*54;
+  const target=((360-index*90+jitter)%360+360)%360;
+  const current=((angle%360)+360)%360;
+  const delta=((target-current)%360+360)%360;
+  angle+=1800+delta;
+  const duration=matchMedia('(prefers-reduced-motion: reduce)').matches?0:3500;
+  disc.style.transition='transform '+duration+'ms cubic-bezier(.12,.7,.13,1)';
+  disc.style.transform='rotate('+angle+'deg)';
+  setTimeout(()=>{result.textContent=options[index]+'!';spinning=false;spin.disabled=false;spin.textContent='Spin again'},duration+30);
+ });
+})();
+</script>
+</body></html>
